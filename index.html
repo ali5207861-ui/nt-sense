@@ -1436,7 +1436,7 @@ if (matchMedia("(max-width: 760px)").matches) document.documentElement.classList
     <dl class="facts">
       <div><dt>12-lead ECG</dt><dd>AUROC 0.937 at 300 pg/mL</dd></div>
       <div><dt>Lead II only</dt><dd>AUROC 0.919 at 300 pg/mL</dd></div>
-      <div><dt>90% range</dt><dd>held the real value 90.1% of the time</dd></div>
+      <div><dt>90% range</dt><dd>held the real value 89.2% (12-lead) and 88.3% (lead II) of the time in the Boston test, when made from validation patients</dd></div>
       <div><dt>Test set</dt><dd>4,191 tests from 2,654 patients never seen in training</dd></div>
     </dl>
     <p>Model trained on MIMIC-IV-ECG; encoder pretrained on 114k ECG machine reports; the full model adds routine blood tests, history and a previous NT-proBNP; ranges by conformal prediction. Monitor mode also tested on MIMIC-III bedside monitors. Demo-case ECGs: MIMIC-IV-ECG, open data (ODbL). Runs entirely in your browser: the ECG you add is never uploaded. Online version for trying the demo cases.</p>
@@ -1658,10 +1658,10 @@ function salPath(s, W, H){
   return d + " L" + W + " " + H + " Z";
 }
 
-// step 36 results (held-out patients, final model, 90% range)
+// Boston test, final model, 90% ranges made from validation patients (not the constants in manifest.json)
 const VERIFIED = {
-  "12-lead": {cov: "90.1%", above: "54%", aboveWrong: "1.1%", below: "3.8%", belowWrong: "4.9%"},
-  "monitor": {cov: "89.9%", above: "51%", aboveWrong: "1.4%", below: "2.3%", belowWrong: "4.6%"}
+  "12-lead": {cov: "89.2%", above: "55.1%", aboveWrong: "1.2%", below: "3.8%"},
+  "monitor": {cov: "88.3%", above: "53.2%", aboveWrong: "1.6%", below: "2.7%"}
 };
 const AX_LO = 1, AX_HI = 5;                      // log10 axis: 10 to 100,000 pg/mL
 const pos = v => Math.max(0, Math.min(100, (Math.log10(Math.max(v, 1)) - AX_LO) / (AX_HI - AX_LO) * 100));
@@ -1680,9 +1680,9 @@ function rangeBar(j){
 function sideInfo(j, isFinal){
   const v = VERIFIED[j.mode];
   if (j.range90_vs_300 === "above") return {c: "var(--high)", s: "var(--high-soft)", t: "Whole range above 300",
-    d: isFinal ? `Even the low end of the range is above 300 pg/mL. In the test patients, ${v.above} got this result, and only ${v.aboveWrong} of them were really below 300.` : "Even the low end of the range is above 300 pg/mL."};
+    d: isFinal ? `Even the low end of the range is above 300 pg/mL. With ranges made from validation patients, ${v.above} of the Boston test results were like this, and ${v.aboveWrong} of those were really below 300.` : "Even the low end of the range is above 300 pg/mL."};
   if (j.range90_vs_300 === "below") return {c: "var(--low)", s: "var(--low-soft)", t: "Whole range below 300",
-    d: isFinal ? `Even the high end of the range is below 300 pg/mL. This is rare (${v.below} of test patients), and ${v.belowWrong} of them were really 300 or more, so still confirm with a laboratory test.` : "Even the high end of the range is below 300 pg/mL. Still confirm with a laboratory test."};
+    d: isFinal ? `Even the high end of the range is below 300 pg/mL. This is rare (${v.below} of the Boston test results, with ranges made from validation patients), and some of those were really 300 or more, so still confirm with a laboratory test.` : "Even the high end of the range is below 300 pg/mL. Still confirm with a laboratory test."};
   return {c: "var(--mid)", s: "var(--mid-soft)", t: "Range crosses 300",
     d: "The range includes values below and above 300 pg/mL, so this result cannot decide. A laboratory NT-proBNP test is the way to find out."};
 }
@@ -1775,7 +1775,7 @@ function render(j, age){
       <p><strong>What the chance means</strong>Among test patients whose ECG gave a result like this, about ${p} in 100 really had NT-proBNP of 300 pg/mL or more. ${b.d}</p>
       <p><strong>Read the range, not the number</strong>The single number is the best guess. For patients like this one it is off by a factor of about ${j.typical_error_x.toFixed(2)} on average; half or double the real value is a common miss.</p>
       <p><strong>How the range was checked</strong>${isFinal
-        ? `On patients the model never saw, the real value was inside the 90% range for ${V.cov} of them. The range widens when the ${j.n_networks} networks disagree.`
+        ? `With ranges made from validation patients, the real value was inside the 90% range for ${V.cov} of the Boston test results. The range shown here was made from the test patients' own errors, so this is not a direct check of it. The range widens when the ${j.n_networks} networks disagree.`
         : `Made from this model's errors on the test patients: the real value falls inside a range like this about 9 times out of 10.`}</p>
     </div>
   </div>
@@ -2633,19 +2633,19 @@ const TOUR = [
   {t: "The data", v: () => `<div class="tv-counts">
       <div class="tv-count"><b data-to="113795">0</b><span>ECGs taught it to read ECGs: 19 diagnoses and 9 measurements</span></div>
       <div class="tv-count"><b data-to="22398">0</b><span>blood tests trained it to estimate NT-proBNP</span></div>
-      <div class="tv-count"><b data-to="4191">0</b><span>tests from 2,654 patients it never saw, used once for the final test</span></div></div>`,
+      <div class="tv-count"><b data-to="4191">0</b><span>tests from 2,654 patients never used for training, scored about 15 times during development</span></div></div>`,
    s: "Real, de-identified hospital records from MIMIC-IV and MIMIC-IV-ECG, split by patient, so no patient appears in both training and testing."},
   {t: "The model", v: () => `<div class="tv-flow">${["ECG: 12 leads or lead II", "1D ResNet reads the signal", "+ 43 routine clinical inputs", "10 networks, averaged", "Estimate + 80% and 90% ranges"].map((x, i) => `${i ? `<i style="animation-delay:${i * .5 - .2}s"></i>` : ""}<div class="${i === 4 ? "hl" : ""}" style="animation-delay:${i * .5}s">${x}</div>`).join("")}</div>`,
    s: "In training, every lead except lead II was hidden in half of the examples, so one network reads a full 12-lead ECG or the single lead from a bedside monitor."},
   {t: "An honest range", v: () => `<div class="tv-range"><div class="rangebar"><div class="axis"></div><div class="r90" style="left:40%;width:34%"></div><div class="r80" style="left:45%;width:23%"></div><div class="cut" style="left:${pos(300)}%"><span>300</span></div><div class="dot" style="left:56%"></div></div>
       <div class="ticks"><span>10</span><span>100</span><span>1,000</span><span>10,000</span><span>100,000</span></div></div>`,
-   s: "Conformal prediction turns the networks' errors into 80% and 90% ranges. On unseen patients, the 90% range held the real value 90.1% of the time."},
+   s: "Conformal prediction turns the networks' errors into 80% and 90% ranges. In the Boston test, 90% ranges made from validation patients held the real value 89.2% of the time (12-lead)."},
   {t: "The results", v: () => `<div class="tv-bars">${[["12 leads", .937, "var(--teal)"], ["Lead II only", .919, "var(--teal)"], ["Without the ECG", .882, "#B9A7AA"]].map(([n, v, c], i) =>
       `<div class="tv-bar"><span>${n}</span><span class="t"><i style="width:${((v - .5) / .5 * 100).toFixed(1)}%;background:${c};animation-delay:${i * .35}s"></i></span><b>${v.toFixed(3)}</b></div>`).join("")}
       <p class="explain" style="margin:4px 0 0">AUROC at 300 pg/mL. Typical error: a factor of 2.09, and 1.78 for follow-up patients.</p></div>`,
    s: "Given one patient above 300 and one below, the 12-lead model ranks them correctly 93.7% of the time. Without the ECG, the same inputs reach only 0.882, so the ECG adds real information."},
-  {t: "Honest limits", v: () => `<div class="tv-cards"><div class="ok"><strong>Strong at confirming</strong>When the whole range is above 300 (54.2% of patients), it was wrong only 1.1% of the time.</div>
-      <div class="no"><strong>Not safe for ruling out</strong>About 1 in 5 high values would be missed, so it cannot rule heart failure out.</div></div>`,
+  {t: "Honest limits", v: () => `<div class="tv-cards"><div class="ok"><strong>Strong at confirming</strong>With ranges made from validation patients, the whole range was above 300 for 55.1% of the Boston test results (12-lead), and 1.2% of those were really below 300.</div>
+      <div class="no"><strong>Not safe for ruling out</strong>In the Boston test (12-lead), about 1 in 5 results with an estimate below 300 really had 300 or more, so it cannot rule heart failure out. In low-risk patients at Stanford (under 50, no heart-failure or kidney history, no previous NT-proBNP), it missed about 4 in 10 high values.</div></div>`,
    s: "NT-Sense is a research prototype. It estimates NT-proBNP; it does not measure it. Always confirm with a laboratory test."}
 ];
 const TOURS = {i: 0, timer: null, typing: 0};
@@ -3255,7 +3255,7 @@ function drawCut(idx){
 // ---------- limits
 function limitsPane(){
   const L = [
-    ["One hospital", "All training and test data come from one hospital in Boston, USA (MIMIC-IV). The test patients were never used for training, but they come from the same hospital. NT-Sense has not yet been tested on Egyptian patients or other hospitals."],
+    ["One hospital", "All training data and the main test data come from one hospital in Boston, USA (MIMIC-IV). The test patients were never used for training, but they come from the same hospital. Lead-II mode was also tested on emergency patients at one other US hospital (Stanford). NT-Sense has not been tested on Egyptian patients."],
     ["Who was tested", `The data come from patients tested at one hospital, and ${pct(EV.share_ge_300)} of the test patients had NT-proBNP of 300 pg/mL or more. Where fewer patients are high, more flagged patients would be false alarms (a lower PPV).`],
     ["An estimate, not a measurement", "NT-Sense estimates NT-proBNP. It can help decide who needs a laboratory test sooner. It cannot replace the test, and it is not approved for clinical decisions."],
     ["Looked back, not forward", "The study used records that already existed (retrospective). A prospective study, where new patients are tested in real time, is the next step."],
