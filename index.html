@@ -15,6 +15,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.png">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"NT-Sense","applicationCategory":"HealthApplication","operatingSystem":"Web browser","description":"Research prototype that estimates NT-proBNP from a 10-second ECG with deep learning and conformal prediction ranges. Not for clinical use.","author":[{"@type":"Person","name":"Ali Abdelhamid"},{"@type":"Person","name":"Mohamed Ali"}],"offers":{"@type":"Offer","price":"0"}}</script>
+<script src="input_units.js"></script>
 <script>
 /* Online version: the website's requests ("/health", "/predict/12lead", ...) are answered by the
    NT-Sense engine running in this browser (worker.js). Nothing is uploaded anywhere. */
@@ -158,8 +159,9 @@ h2{margin:0 0 4px;font-size:18px;font-weight:700;line-height:1.3}
 .step h2 .opt{font-weight:500;color:var(--muted);font-size:14px}
 .field{display:flex;flex-direction:column;gap:6px;margin-top:14px}
 .field label,.legend{font-size:14.5px;font-weight:600;color:var(--ink2)}
-input[type=number],select{padding:10px 12px;border:1px solid var(--line2);border-radius:10px;min-height:46px;width:100%;background:#fff;font-size:16px}
-input[type=number]:focus,select:focus{border-color:var(--teal);outline:none;box-shadow:0 0 0 3px rgba(11,140,128,.18)}
+input[type=number],input.num,select{padding:10px 12px;border:1px solid var(--line2);border-radius:10px;min-height:46px;width:100%;background:#fff;font-size:16px}
+.urow{display:flex;flex-wrap:wrap;gap:6px}.urow .num{flex:1 1 90px;width:auto;min-width:0}.urow select{flex:1 1 108px;width:auto;min-width:0;padding:10px 6px;font-size:14px}
+input[type=number]:focus,input.num:focus,select:focus{border-color:var(--teal);outline:none;box-shadow:0 0 0 3px rgba(11,140,128,.18)}
 .drop{position:relative;border:2px dashed var(--line2);border-radius:12px;padding:20px 16px;text-align:center;cursor:pointer;
   background-color:var(--paper);
   background-image:linear-gradient(var(--grid-minor) 1px,transparent 1px),linear-gradient(90deg,var(--grid-minor) 1px,transparent 1px);
@@ -1376,7 +1378,7 @@ if (matchMedia("(max-width: 760px)").matches) document.documentElement.classList
           <span class="n">3</span><span class="t">Blood tests <span class="opt">optional</span></span><span class="sum" id="sum3"></span>
         </button>
         <div class="step-body" id="sb3" hidden>
-          <p class="hint">Routine tests make the estimate more accurate. <strong>Creatinine switches on the full model</strong>; every other box can stay empty.</p>
+          <p class="hint">Routine tests make the estimate more accurate. <strong>Creatinine switches on the full model.</strong> Without it, a second model that needs no blood drawn today uses BMI, history and a previous NT-proBNP. Every box can stay empty. Check the unit next to each number: a unit with “?” is assumed until you pick it.</p>
           <div class="labs" id="labs-main"></div>
           <details class="more">
             <summary>More blood tests <span class="unit" style="display:inline">(14, all optional)</span></summary>
@@ -1488,7 +1490,7 @@ const FIELDS = [
   ["creatinine", "Creatinine", "mg/dL", 0.1, 20, "If your lab reports µmol/L, divide by 88.4.", "1.1", "labs-main"],
   ["hemoglobin", "Hemoglobin", "g/dL", 3, 25, "If your lab reports g/L, divide by 10.", "12.5", "labs-main"],
   ["bmi", "BMI", "kg/m²", 10, 80, "", "27", "labs-main"],
-  ["bun", "Urea nitrogen (BUN)", "mg/dL", 1, 250, "If your lab reports urea in mmol/L, multiply by 2.8.", "20", "labs-more"],
+  ["bun", "BUN or urea", "mg/dL", 1, 250, "", "20", "labs-more"],
   ["sodium", "Sodium", "mmol/L", 100, 180, "", "139", "labs-more"],
   ["potassium", "Potassium", "mmol/L", 1.5, 10, "", "4.2", "labs-more"],
   ["bicarbonate", "Bicarbonate", "mmol/L", 5, 50, "", "25", "labs-more"],
@@ -1511,12 +1513,21 @@ const FLAGS = ["prior_hf", "prior_ckd"];
 for (const [key, name, unit, lo, hi, tip, ph, box] of FIELDS) {
   const d = document.createElement("div");
   d.className = "field";
-  d.innerHTML = `<label for="${key}">${name} <span class="unit">${unit}</span></label>
-    <input type="number" id="${key}" min="${lo}" max="${hi}" step="any" placeholder="e.g. ${ph}">`;
+  // Phase 4 M1: the number is sent as typed, with its unit; the engine converts it or says what is wrong
+  const t = window.NT_UNITS.inputs[key], ids = t ? [...new Set(t.units.map(u => u.id))] : [];
+  const pickUnit = t && (ids.length > 1 || t.unit_required || t.suspect_above);
+  d.innerHTML = `<label for="${key}">${name} ${pickUnit ? "" : `<span class="unit">${unit}</span>`}</label>
+    <div class="urow"><input type="text" inputmode="decimal" autocomplete="off" class="num" id="${key}" placeholder="e.g. ${ph}">${
+    key === "bun" ? `<select id="bun_analyte" aria-label="BUN or urea?"><option value="">BUN or urea?</option><option value="bun">BUN</option><option value="urea">Urea</option></select>` : ""}${
+    pickUnit ? `<select id="${key}_unit" aria-label="Unit of ${name}"><option value="">${t.unit_required ? "Unit?" : t.unit + " ?"}</option>${ids.map(u => `<option value="${u}">${u.replace("umol", "µmol")}</option>`).join("")}</select>` : ""}</div>`;
   document.getElementById(box).appendChild(d);
 }
 function fillInputs(obj){
-  for (const [key] of FIELDS) $("#" + key).value = obj[key] ?? "";
+  for (const [key] of FIELDS) {                       // demo and example values are in the model's own units
+    $("#" + key).value = obj[key] ?? "";
+    const u = $("#" + key + "_unit"); if (u) u.value = obj[key] != null ? window.NT_UNITS.inputs[key].unit : "";
+  }
+  $("#bun_analyte").value = obj.bun != null ? "bun" : "";
   for (const k of FLAGS) $("#" + k).checked = Number(obj[k]) === 1;
   const anyMore = FIELDS.some(f => f[7] === "labs-more" && obj[f[0]] != null);
   if (anyMore) document.querySelector("details.more").open = true;
@@ -1592,9 +1603,9 @@ async function analyse(){
   for (const [key, name, unit, lo, hi, tip] of FIELDS) {
     const raw = $("#" + key).value.trim();
     if (!raw) continue;
-    const v = parseFloat(raw);
-    if (!(v >= lo && v <= hi)) return showError(`${name} should be between ${lo} and ${hi} ${unit}. ${tip}`);
-    fd.append(key, v);
+    fd.append(key, raw);
+    const u = $("#" + key + "_unit"); if (u && u.value) fd.append(key + "_unit", u.value);
+    if (key === "bun" && $("#bun_analyte").value) fd.append("bun_analyte", $("#bun_analyte").value);
   }
   if ($("#prior_ntprobnp").value.trim() && !$("#prior_ntprobnp_days").value.trim())
     return showError("Please enter how many days ago the previous NT-proBNP was measured.");
@@ -1658,11 +1669,9 @@ function salPath(s, W, H){
   return d + " L" + W + " " + H + " Z";
 }
 
-// Boston test, final model, 90% ranges made from validation patients (not the constants in manifest.json)
-const VERIFIED = {
-  "12-lead": {cov: "89.2%", above: "55.1%", aboveWrong: "1.2%", below: "3.8%"},
-  "monitor": {cov: "88.3%", above: "53.2%", aboveWrong: "1.6%", below: "2.7%"}
-};
+// how this state's 90% range (validation constants) behaved on the Boston test patients; null = fewer than 10 patients
+const pc1 = v => (v * 100).toFixed(1) + "%";
+const rangeTest = j => (j.model_state_metrics || {}).range90_test || {};
 const AX_LO = 1, AX_HI = 5;                      // log10 axis: 10 to 100,000 pg/mL
 const pos = v => Math.max(0, Math.min(100, (Math.log10(Math.max(v, 1)) - AX_LO) / (AX_HI - AX_LO) * 100));
 function rangeBar(j){
@@ -1677,20 +1686,20 @@ function rangeBar(j){
     <div class="ticks"><span>10</span><span>100</span><span>1,000</span><span>10,000</span><span>100,000</span></div>
     <div class="legendrow" style="margin:6px 0 0"><span><i style="background:rgba(11,140,128,.28)"></i>90% range</span><span><i style="background:rgba(11,140,128,.62)"></i>80% range</span><span><i style="background:var(--ink);width:5px"></i>estimate</span><span><i style="border-left:2px dashed var(--blood);width:2px;border-radius:0"></i>300 pg/mL rule-out line</span></div>`;
 }
-function sideInfo(j, isFinal){
-  const v = VERIFIED[j.mode];
+function sideInfo(j){
+  const v = rangeTest(j);
   if (j.range90_vs_300 === "above") return {c: "var(--high)", s: "var(--high-soft)", t: "Whole range above 300",
-    d: isFinal ? `Even the low end of the range is above 300 pg/mL. With ranges made from validation patients, ${v.above} of the Boston test results were like this, and ${v.aboveWrong} of those were really below 300.` : "Even the low end of the range is above 300 pg/mL."};
+    d: v.above && v.above_wrong ? `Even the low end of the range is above 300 pg/mL. In the Boston test patients, ${pc1(v.above)} got this result, and ${pc1(v.above_wrong)} of them were really below 300.` : "Even the low end of the range is above 300 pg/mL."};
   if (j.range90_vs_300 === "below") return {c: "var(--low)", s: "var(--low-soft)", t: "Whole range below 300",
-    d: isFinal ? `Even the high end of the range is below 300 pg/mL. This is rare (${v.below} of the Boston test results, with ranges made from validation patients), and some of those were really 300 or more, so still confirm with a laboratory test.` : "Even the high end of the range is below 300 pg/mL. Still confirm with a laboratory test."};
+    d: v.below ? `Even the high end of the range is below 300 pg/mL. This is rare (${pc1(v.below)} of the Boston test results), and some of them were really 300 or more, so still confirm with a laboratory test.` : "Even the high end of the range is below 300 pg/mL. Still confirm with a laboratory test."};
   return {c: "var(--mid)", s: "var(--mid-soft)", t: "Range crosses 300",
     d: "The range includes values below and above 300 pg/mL, so this result cannot decide. A laboratory NT-proBNP test is the way to find out."};
 }
 
 function render(j, age){
   const b = BANDS[j.risk_band];
-  const V = VERIFIED[j.mode];
-  const S = sideInfo(j, /adaptive/.test(j.range_method || ""));
+  const V = rangeTest(j), SM = j.model_state_metrics || {};
+  const S = sideInfo(j);
   const p = Math.min(99, Math.max(1, Math.round(j.prob_ge_300 * 100))), pa = Math.min(99, Math.max(1, Math.round(j.prob_ge_age_threshold * 100)));
   const pCap = j.prob_ge_300 >= .995 ? "&gt;" : j.prob_ge_300 < .005 ? "&lt;" : "", paCap = j.prob_ge_age_threshold >= .995 ? "&gt;" : j.prob_ge_age_threshold < .005 ? "&lt;" : "";
   const isMon = j.mode === "monitor";
@@ -1704,6 +1713,7 @@ function render(j, age){
     `<div class="row" data-lead="${n}" style="--i:${i}" title="Show lead ${n}"><span>${n}</span><div class="track"><div style="width:${(v * 100 / Math.max(...Object.values(j.lead_importance))).toFixed(0)}%"></div></div><span>${Math.round(v * 100)}%</span></div>`).join("");
 
   const NAMES = Object.fromEntries(FIELDS.map(f => [f[0], [f[1], f[2]]]));
+  NAMES.bun = ["BUN", "mg/dL"];                     // after conversion it is always BUN
   NAMES.prior_ntprobnp_days = ["days since previous NT-proBNP", ""];
   NAMES.n_prior_ntprobnp = ["earlier NT-proBNP tests", ""];
   NAMES.prior_admissions = ["earlier admissions", ""];
@@ -1716,8 +1726,11 @@ function render(j, age){
   const groupChip = isFinal ? `<span class="chip" style="background:${j.has_prior_ntprobnp ? "var(--teal-soft);color:var(--teal-deep)" : "#F1E8E9;color:var(--ink2)"}">${j.has_prior_ntprobnp ? "Follow-up patient: previous NT-proBNP used" : "No previous NT-proBNP"} · typical error ×${j.typical_error_x.toFixed(2)}</span>` : "";
   const modelBar = `<div class="card modelbar">
       <span class="chip ${withLabs ? "" : "plain"}">Model: ${j.model_used} · ${j.n_networks} networks</span>
+      <span class="chip" id="state-chip" data-state="${esc(j.model_state)}" style="background:var(--teal-soft);color:var(--teal-deep)">${esc(j.model_state_label)}</span>
       ${groupChip}
-      <span class="small">${withLabs ? `Used (${Object.keys(used).length}): ` + usedText : "No blood tests used. Adding creatinine (and any other result you have) makes the estimate more accurate."}</span>
+      <span class="small" id="state-metrics">On the Boston test patients this model state had an AUROC of ${SM.AUROC_300.toFixed(3)} (95% CI ${SM.AUROC_CI.map(v => v.toFixed(3)).join("–")}) and a typical error of ×${SM.typical_error_x.toFixed(2)}.${SM.stanford ? ` At Stanford (lead II): AUROC ${SM.stanford.AUROC_300.toFixed(3)} (${SM.stanford.AUROC_CI.map(v => v.toFixed(3)).join("–")}).` : ""}</span>
+      <span class="small">${withLabs ? `Used (${Object.keys(used).length}): ` + usedText : "Only the ECG, age and sex were used. BMI, history or a previous NT-proBNP help; creatinine switches on the full model."}</span>
+      ${(j.unit_conversions || []).length ? `<span class="small" id="unit-conv">Converted: ${j.unit_conversions.map(esc).join("; ")}</span>` : ""}
       ${j.labs_note ? `<span class="small" style="color:var(--mid)">${esc(j.labs_note)}</span>` : ""}
       ${currentDemo ? `<span class="chip plain" style="background:var(--warn-bg);color:var(--warn-ink)">Demo case: ${esc(currentDemo.title)} · invented patient values</span>` : ""}
     </div>`;
@@ -1736,7 +1749,7 @@ function render(j, age){
       const ea = Math.abs(Math.log10(A.estimate_pg_ml / exampleTruth)), eb = Math.abs(Math.log10(B.estimate_pg_ml / exampleTruth));
       const fa = Math.pow(10, ea).toFixed(1), fb = Math.pow(10, eb).toFixed(1);
       const closer = Math.abs(ea - eb) < 0.02 ? "Both estimates were about equally close." :
-        (eb < ea ? "The estimate with blood tests was closer to the real value." : "Here the ECG-only estimate was closer. One patient is not proof either way; the test-set numbers are.");
+        (eb < ea ? "The estimate with your inputs was closer to the real value." : "Here the ECG-only estimate was closer. One patient is not proof either way; the test-set numbers are.");
       const inside = exampleTruth >= B.range90_pg_ml[0] && exampleTruth <= B.range90_pg_ml[1];
       truth = `<div class="cmp-truth"><span><strong>Real laboratory result (example patient):</strong> ${fmt(exampleTruth)} pg/mL</span>
         <span>ECG only: off by ×${fa} · With your inputs: off by ×${fb}. ${closer}</span>
@@ -1772,11 +1785,9 @@ function render(j, age){
       </div>
     </div>
     <div class="foot">
-      <p><strong>What the chance means</strong>Among test patients whose ECG gave a result like this, about ${p} in 100 really had NT-proBNP of 300 pg/mL or more. ${b.d}</p>
+      <p><strong>What the chance means</strong>Judged by this model's errors on validation patients, about ${p} in 100 patients with an estimate like this really have NT-proBNP of 300 pg/mL or more. ${b.d}</p>
       <p><strong>Read the range, not the number</strong>The single number is the best guess. For patients like this one it is off by a factor of about ${j.typical_error_x.toFixed(2)} on average; half or double the real value is a common miss.</p>
-      <p><strong>How the range was checked</strong>${isFinal
-        ? `With ranges made from validation patients, the real value was inside the 90% range for ${V.cov} of the Boston test results. The range shown here was made from the test patients' own errors, so this is not a direct check of it. The range widens when the ${j.n_networks} networks disagree.`
-        : `Made from this model's errors on the test patients: the real value falls inside a range like this about 9 times out of 10.`}</p>
+      <p><strong>How the range was checked</strong>Made from this model's errors on validation patients. On the Boston test patients, the real value was inside the 90% range for ${pc1(V.coverage90)} of them.${isFinal ? ` The range widens when the ${j.n_networks} networks disagree.` : ""}</p>
     </div>
   </div>
 
@@ -1819,7 +1830,7 @@ function render(j, age){
   if (j.ecg_reading) TABS.push(["read", "ECG reading", readingPane(j)]);
   if (j.diseases) TABS.push(["dis", "Diagnoses", diseasePane(j)]);
   if (LASTREQ) TABS.push(["whatif", "What if?", whatIfPane(j)]);
-  if (compareCard) TABS.push(["cmp", "With vs without blood tests", compareCard]);
+  if (compareCard) TABS.push(["cmp", "With vs without your inputs", compareCard]);
   $("#results").innerHTML = `<div class="tabbar" role="tablist" aria-label="Result views"><span class="ink" aria-hidden="true"></span>${TABS.map(([id, name], i) =>
       `<button type="button" role="tab" id="tab-${id}" aria-controls="pane-${id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${name}</button>`).join("")}</div>
     <div class="panes">${TABS.map(([id, , html], i) =>
@@ -2094,9 +2105,10 @@ syncSoundButton();
 function buildStory(){
   const v = k => $("#" + k).value.trim();
   const F = Object.fromEntries(FIELDS.map(f => [f[0], f]));
-  const unitOf = k => ["number", "ratio"].includes(F[k][2]) ? "" : " " + F[k][2];
-  const long = k => `${F[k][1]} ${fmtNum(+v(k))}${unitOf(k)}`;
-  const short = k => `${F[k][1].replace(/ \(.*\)/, "")} ${fmtNum(+v(k))}`;
+  const unitOf = k => { const u = $("#" + k + "_unit"); return ["number", "ratio"].includes(F[k][2]) ? "" : " " + (u && u.value || F[k][2]); };
+  const nameOf = k => k === "bun" ? ($("#bun_analyte").value === "urea" ? "Urea" : "BUN") : F[k][1];
+  const long = k => `${nameOf(k)} ${fmtNum(+v(k))}${unitOf(k)}`;
+  const short = k => `${nameOf(k).replace(/ \(.*\)/, "")} ${fmtNum(+v(k))}`;
   const group = keys => keys.filter(k => v(k));
   const S = [];
   S.push({org: "heart", title: "Reading the heart",
@@ -2114,21 +2126,22 @@ function buildStory(){
   const li = group(["albumin", "inr"]);
   if (li.length) S.push({org: "liver", title: "Asking the liver", q: "Liver, how are your proteins and clotting?", a: li.map(long).join(", ") + ".", chips: li.map(short)});
   const h = [], hc = [];
-  if (v("prior_ntprobnp")) { h.push(`NT-proBNP was ${fmt(+v("prior_ntprobnp"))} pg/mL, ${fmtNum(+v("prior_ntprobnp_days"))} days ago`); hc.push("Previous NT-proBNP " + fmt(+v("prior_ntprobnp"))); }
+  if (v("prior_ntprobnp")) { h.push(`NT-proBNP was ${fmt(+v("prior_ntprobnp"))}${unitOf("prior_ntprobnp")}, ${fmtNum(+v("prior_ntprobnp_days"))} days ago`); hc.push("Previous NT-proBNP " + fmt(+v("prior_ntprobnp"))); }
   if (v("n_prior_ntprobnp")) { h.push(`${v("n_prior_ntprobnp")} NT-proBNP tests in the last year`); hc.push(short("n_prior_ntprobnp")); }
   if (v("prior_admissions")) { h.push(`${v("prior_admissions")} earlier admissions`); hc.push(short("prior_admissions")); }
   if ($("#prior_hf").checked) { h.push("heart failure diagnosed before"); hc.push("Heart failure before"); }
   if ($("#prior_ckd").checked) { h.push("kidney disease before"); hc.push("Kidney disease before"); }
   if (h.length) S.push({org: "history", title: "Opening the history", q: "Have we met before?", a: h.join("; ") + ".", chips: hc});
-  if (!v("creatinine")) S.push({org: null, sys: "No creatinine, so NT-Sense uses the ECG, age and sex model."});
+  if (!v("creatinine")) S.push({org: null, sys: h.length && !(h.length === 1 && v("prior_ntprobnp") && +v("prior_ntprobnp_days") > 365) || v("bmi") ? "No creatinine, so NT-Sense uses the model that needs no blood drawn today." : "No creatinine or history, so NT-Sense uses the ECG, age and sex model."});
   return S;
 }
 
 const TH = {skip: false, wake: null};
 function thWait(ms){
-  if (TH.skip || REDUCE) return Promise.resolve();
+  if (TH.skip || REDUCE || document.hidden) return Promise.resolve();   // browsers slow timers in a hidden tab: do not wait there
   return new Promise(ok => { const id = setTimeout(() => { TH.wake = null; ok(); }, ms); TH.wake = () => { clearTimeout(id); TH.wake = null; ok(); }; });
 }
+document.addEventListener("visibilitychange", () => { if (document.hidden && TH.wake) TH.wake(); });
 async function typeInto(el, text, voice){
   el.classList.add("typing");
   if (TH.skip || REDUCE) { el.textContent = text; el.classList.remove("typing"); return; }
@@ -2136,7 +2149,7 @@ async function typeInto(el, text, voice){
   const mm = voice === "nt" ? document.querySelector("#probe .mascot") : (voice && voice !== "sys" ? document.querySelector("#probe .mascot") : null);
   if (mm) mm.classList.add(voice === "nt" ? "talking" : "look");
   for (let i = 1; i <= text.length; i++) {
-    if (TH.skip) { el.textContent = text; break; }
+    if (TH.skip || document.hidden) { el.textContent = text; break; }
     el.textContent = text.slice(0, i); if (chat) chat.scrollTop = chat.scrollHeight;
     if (voice && i % 3 === 1 && text[i - 1] !== " ") SND.blip(voice);
     await new Promise(ok => setTimeout(ok, per));
@@ -2499,7 +2512,7 @@ function diseasePane(j){
 }
 
 function whatIfPane(j){
-  const given = k => { const e = LASTREQ.entries.find(([n]) => n === k); return e ? +e[1] : null; };
+  const given = k => { const g = j.inputs_given || {}; if (k in window.NT_UNITS.inputs) return g[k] ?? null; const e = LASTREQ.entries.find(([n]) => n === k); return e ? +e[1] : null; };
   const sex = given("sex_male");
   const rows = WI_ROWS.map(r => {
     const v = given(r.k), on = r.always || v !== null, val = v !== null ? v : r.def;
@@ -2540,11 +2553,11 @@ function initWhatIf(j){
     const my = ++seq; m.classList.add("talking"); msg.textContent = "Asking the model…";
     const fd = new FormData(), removed = k => k in OVR && OVR[k] === null;
     for (const [k, v] of LASTREQ.entries) {
-      if (k in OVR) continue;
+      if (k.replace(/_(unit|analyte)$/, "") in OVR) continue;
       if (k === "prior_ntprobnp_days" && removed("prior_ntprobnp")) continue;
       fd.append(k, v);
     }
-    for (const [k, v] of Object.entries(OVR)) if (v !== null) fd.append(k, v);
+    for (const [k, v] of Object.entries(OVR)) if (v !== null) { fd.append(k, v); if (k in window.NT_UNITS.inputs) fd.append(k + "_unit", window.NT_UNITS.inputs[k].unit); }
     if (OVR.prior_ntprobnp && !LASTREQ.entries.some(([k]) => k === "prior_ntprobnp_days")) fd.append("prior_ntprobnp_days", 30);
     try {
       const r = await fetch(LASTREQ.url, {method: "POST", body: fd, headers: {"x-nt-whatif": "1"}}), k = await r.json();
@@ -3210,7 +3223,8 @@ function rangesPane(){
       <p class="ev-note">Typical 90% range: from the estimate ÷ ${r90.median_factor.toFixed(1)} to the estimate × ${r90.median_factor.toFixed(1)}.</p></div>`;
   };
   return `<div class="card"><h3>Does the range keep its promise?</h3>
-    <p class="explain">Every result comes with a 90% range: it should hold the real laboratory value for 9 patients out of 10. The ranges were made with conformal prediction on half of the test patients and checked on the other half, 50 times with different halves. A dot on the black line means the promise was kept exactly.</p></div>
+    <p class="explain">Every result comes with a 90% range: it should hold the real laboratory value for 9 patients out of 10. The ranges were made with conformal prediction on half of the test patients and checked on the other half, 50 times with different halves. A dot on the black line means the promise was kept exactly.</p>
+    <p class="explain">This version makes its ranges from validation patients only. With those ranges, the Boston test patients' real value was inside the 90% range for 89.2% (12-lead) and 88.3% (lead II) of results.</p></div>
     <div class="ev-grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">${card("12-lead")}${card("lead II")}</div>`;
 }
 
@@ -3255,8 +3269,8 @@ function drawCut(idx){
 // ---------- limits
 function limitsPane(){
   const L = [
-    ["One hospital", "All training data and the main test data come from one hospital in Boston, USA (MIMIC-IV). The test patients were never used for training, but they come from the same hospital. Lead-II mode was also tested on emergency patients at one other US hospital (Stanford). NT-Sense has not been tested on Egyptian patients."],
-    ["Who was tested", `The data come from patients tested at one hospital, and ${pct(EV.share_ge_300)} of the test patients had NT-proBNP of 300 pg/mL or more. Where fewer patients are high, more flagged patients would be false alarms (a lower PPV).`],
+    ["One hospital", "All training data and the main test data come from one hospital in Boston, USA (MIMIC-IV). The test patients were never used for training, but they come from the same hospital. Lead-II mode was also tested on emergency patients at one other hospital (Stanford, USA). NT-Sense has not been tested on Egyptian patients."],
+    ["Who was tested", `The data come from patients tested at one hospital, and ${pct(EV.share_ge_300)} of the test patients had NT-proBNP of 300 pg/mL or more. Where fewer patients are high, more flagged patients would be false alarms (a lower PPV). In low-risk patients (under 50, no heart-failure or kidney-disease history, no previous NT-proBNP), lead-II mode found only about 6 in 10 high values at Stanford.`],
     ["An estimate, not a measurement", "NT-Sense estimates NT-proBNP. It can help decide who needs a laboratory test sooner. It cannot replace the test, and it is not approved for clinical decisions."],
     ["Looked back, not forward", "The study used records that already existed (retrospective). A prospective study, where new patients are tested in real time, is the next step."],
     ["Attention is not a cause", "The turquoise shading shows which parts of the ECG changed the estimate. It does not prove why, and it does not mark disease."],
