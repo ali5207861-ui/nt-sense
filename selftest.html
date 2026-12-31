@@ -24,6 +24,7 @@ code{font-size:12.5px}
 <div id="sum">Running…</div>
 <div class="wrap"><table><thead><tr><th>Case</th><th>Networks</th><th>Mode</th><th>Result</th><th>Details</th></tr></thead><tbody id="rows"></tbody></table></div>
 </main>
+<script src="input_units.js"></script>
 <script src="engine.js"></script>
 <script>
 const E = window.NTEngine;
@@ -33,7 +34,7 @@ function compare(o, x) {
   const bad = [];
   const near = (k, tol) => { if (Math.abs(o[k] - x[k]) > tol) bad.push(`${k} ${o[k]} vs ${x[k]}`); };
   const same = k => { if (JSON.stringify(o[k]) !== JSON.stringify(x[k])) bad.push(`${k} ${JSON.stringify(o[k])} vs ${JSON.stringify(x[k])}`); };
-  same("model_used"); same("has_prior_ntprobnp"); same("n_windows");
+  same("model_used"); same("model_state"); same("has_prior_ntprobnp"); same("n_windows");
   if (rel(o.estimate_pg_ml, x.estimate_pg_ml) > 0.003) bad.push(`estimate ${o.estimate_pg_ml} vs ${x.estimate_pg_ml}`);
   for (const k of ["range90_pg_ml", "range80_pg_ml"]) for (const i of [0, 1])
     if (rel(o[k][i], x[k][i]) > 0.005) bad.push(`${k}[${i}] ${o[k][i]} vs ${x[k][i]}`);
@@ -79,7 +80,7 @@ function compare(o, x) {
     const W = new Worker("worker.js"); let seq = 0; const wait = {};
     W.onmessage = e => { if (e.data.id && wait[e.data.id]) { wait[e.data.id](e.data); delete wait[e.data.id]; } };
     const call = (kind, x) => new Promise(ok => { const id = ++seq; wait[id] = ok; W.postMessage(Object.assign({id, kind}, x || {})); });
-    await call("key", {key: E.keyFromHash(location.hash), half});
+    await call("key", {key: E.keyFromHash(location.hash), half, threads: +new URLSearchParams(location.search).get("threads") || 0});
     for (const c of T) {
       n++;
       const tr = rows.insertRow(); tr.innerHTML = `<td>${c.title}</td><td>${half ? "phones (float16)" : "computers (float32)"}</td><td>${c.kind}${c.form.creatinine ? " + labs" : ""}</td><td>…</td><td></td>`;

@@ -1,5 +1,5 @@
 /* Runs the NT-Sense engine off the main thread, so the page stays smooth while the networks work. */
-importScripts("engine.js");
+importScripts("input_units.js", "engine.js");
 const E = self.NTEngine;
 const BASE = self.location.href.replace(/[^/]*$/, "");
 let engine = null, ready = null, keyText = null, key = null, half = false, threads = 0;
@@ -104,7 +104,7 @@ self.onmessage = async (ev) => {
     if (kind === "health") out = engine.health();
     else if (kind === "warm") {
       await engine.set("base");                           // base first: the first result needs it
-      await Promise.all([engine.hasFinal && engine.set("final"), engine.readoutNet(), engine.diseaseNet()]);
+      await Promise.all([engine.hasFinal && engine.set("final"), engine.M.sets.noblood && engine.set("noblood"), engine.readoutNet(), engine.diseaseNet()]);
       out = {ok: true};
     }
     else if (kind === "12lead") {

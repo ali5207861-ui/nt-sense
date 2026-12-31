@@ -600,7 +600,7 @@ class Engine {
   }
   health() {
     return {status: "ok", device: this.device, bigger_model: this.hasFinal ? "final" : null,
-            networks: {base: this.M.sets.base.files.length, bigger: this.hasFinal ? this.M.sets.final.files.length : 0},
+            networks: {base: this.M.sets.base.files.length, noblood: this.M.sets.noblood ? this.M.sets.noblood.files.length : 0, bigger: this.hasFinal ? this.M.sets.final.files.length : 0},
             final_model_missing_files: []};
   }
   async choose(inp) {
@@ -619,6 +619,16 @@ class Engine {
       return [await this.set("final"), note.trim(), used];
     }
     let note = "";
+    if (this.M.sets.noblood && given.length) {              // Phase 4 M3 (step18 _choose)
+      const has = k => inp[k] !== null && inp[k] !== undefined, d = inp.prior_ntprobnp_days;
+      let usable = given.filter(k => HISTORY.includes(k) || PRIOR.includes(k)), old = false;
+      if (!has("prior_ntprobnp") || !has("prior_ntprobnp_days") || d > 365) { old = has("prior_ntprobnp"); usable = usable.filter(k => !PRIOR.includes(k)); }
+      const left = given.filter(k => !usable.includes(k) && !(old && PRIOR.includes(k)));
+      if (left.length) note = "Not used, because creatinine is needed for the full model: " + left.join(", ") + ".";
+      if (old) note += " The previous NT-proBNP is older than 365 days, so it was not used " +
+                       "(the model learned only from results of the last year).";
+      return usable.length ? [await this.set("noblood"), note.trim(), usable] : [await this.set("base"), note.trim(), []];
+    }
     if (given.length && !this.hasFinal) note = "Extra inputs were ignored: the bigger model is not installed.";
     else if (given.length) note = "Extra inputs were ignored: creatinine is needed to switch on the bigger model.";
     return [await this.set("base"), note, []];
@@ -657,7 +667,7 @@ class Engine {
     const d = inp.prior_ntprobnp_days;
     return inp.prior_ntprobnp !== null && inp.prior_ntprobnp !== undefined && d !== null && d !== undefined && d <= 365;
   }
-  resid(ms, mode, hp) {                 // quantiles of the test-set errors (aggregate only)
+  resid(ms, mode, hp) {                 // quantiles of the validation errors (Phase 4 M2; aggregate only)
     const r = ms.resid_quantiles[String(mode)];
     return ms.conformal ? r[hp ? "true" : "false"] : r;
   }
@@ -667,10 +677,10 @@ class Engine {
     if (ms.conformal) {
       const key = hp ? "true" : "false";
       for (const lev of ["0.90", "0.80"]) { const c = ms.conformal[ms.conf_mode[String(mode)]][lev]; w[lev] = c.adaptive_group[key] * (spread + c.eps); }
-      how = "conformal, adaptive, calibrated for patients " + (hp ? "WITH" : "WITHOUT") + " a previous NT-proBNP (step 36)";
+      how = "conformal, adaptive, calibrated for patients " + (hp ? "WITH" : "WITHOUT") + " a previous NT-proBNP (" + (ms.key === "noblood" ? "Experiment 1" : "step 36") + ", validation patients)";
     } else {
       w = ms.conf_q[String(mode)];
-      how = "conformal, same width for every patient (test-set errors of this model)";
+      how = "conformal, same width for every patient (validation errors of this model)";
     }
     const q = this.resid(ms, mode, hp);
     const typical = ms.conformal ? ms.typical_group[String(mode)][hp ? "true" : "false"] : ms.typical[String(mode)];
@@ -703,6 +713,9 @@ class Engine {
     const lead_importance = {}; leads.forEach((c, i) => { lead_importance[LEADS[c]] = pyRound(imp[i] / impSum, 3); });
     return Object.assign({
       mode: MODE_NAME[mode], model_used: ms.name, n_networks: ms.nets.length,
+      model_state: ms.key, model_state_label: ms.label, model_state_metrics: ms.metrics[String(mode)], range_calibration: "validation",
+      unit_conversions: inp && inp.conversions || [],
+      inputs_given: Object.fromEntries(Object.entries(inp || {}).filter(([, v]) => v !== null && v !== undefined)),
       inputs_used: Object.fromEntries(used.map(k => [k, inp[k]])),
       has_prior_ntprobnp: this.hasPrior(ms, inp), labs_note: note, compare,
     }, s, {
@@ -766,8 +779,12 @@ class Engine {
     return out;
   }
 }
-/** share of the error distribution with r >= c, from its 1001 quantiles */
-function probGe(q, c) { let n = 0; for (const v of q) if (v >= c) n++; return n / q.length; }
+/** share of the error distribution with r >= c, from its quantiles */
+function probGe(q, c) {                // same as step18 _chance: a straight line between two quantiles
+  let i = 0; while (i < q.length && q[i] < c) i++;
+  if (i === 0 || i === q.length) return i === 0 ? 1 : 0;
+  return 1 - (i - .5 + (c - q[i - 1]) / (q[i] - q[i - 1])) / q.length;
+}
 
 // ---------------------------------------------------------------- form handling (step18 make_app)
 function basics(form) {
@@ -777,18 +794,63 @@ function basics(form) {
   if (!(age >= 18 && age <= 110) || ![0, 1].includes(sex)) throw new UserError("age must be 18-110 and sex_male 0 or 1.");
   return [age, sex];
 }
+// Phase 4 M1: same rules and messages as step18_backend.py, from the same table (input_units.js)
+const NUMBER = /^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/;
+const HISTORY = ["bmi", "prior_hf", "prior_ckd", "prior_admissions", "prior_ntprobnp"];      // no-blood model
+const PRIOR = ["prior_ntprobnp", "prior_ntprobnp_days", "n_prior_ntprobnp"];
+const blank = v => v === undefined || v === null || String(v).trim() === "";
+function normUnit(u) {
+  return String(u === undefined || u === null ? "" : u).replace(/\s+/g, "").replace(/[\u00b5\u03bc]/g, "u").replace(/\u00d7/g, "x")
+    .replace(/\u00b2/g, "2").replace(/\u00b3/g, "3").replace(/\u2079/g, "9").replace(/\^/g, "").toLowerCase();
+}
+const short = v => String(Number(v.toPrecision(4)));
+const unitChoices = t => t.units.map(u => (u.analyte ? (u.analyte === "bun" ? "BUN" : "urea") + " in " : "") + u.id).join(" or ");
+function toModelUnit(k, v, raw, unit, analyte) {
+  const t = root.NT_UNITS.inputs[k], unitIn = blank(unit) ? "" : String(unit).trim(), an = blank(analyte) ? "" : String(analyte).trim().toLowerCase();
+  let out = v, said = null;
+  if (t.units.some(u => u.analyte)) {
+    if (an && an !== "bun" && an !== "urea") throw new UserError(`${k}: '${analyte}' is not accepted. Say 'bun' or 'urea'.`);
+    if (!an || !unitIn) throw new UserError(`${k} = ${raw}: is this BUN or urea, and in which unit? Choose ${unitChoices(t)}. 'mg/dL' alone is ambiguous.`);
+  }
+  if (unitIn) {
+    const n = normUnit(unitIn);
+    const u = t.units.find(x => [x.id, ...x.aliases].some(y => normUnit(y) === n) && (x.analyte || an) === an);
+    if (!u) throw new UserError(`${k}: unit '${unitIn}' is not accepted${an ? " for " + (an === "bun" ? "BUN" : an) : ""}. Use ${unitChoices(t)}.`);
+    out = v * u.mul / u.div;
+    if (u.mul !== u.div) said = `${an ? "Urea" : t.name} ${raw} ${u.id} = ${short(out)} ${t.unit}${an ? " BUN" : ""}`;
+  } else {
+    if (t.unit_required) throw new UserError(`${k} = ${raw}: please state the unit, ${unitChoices(t)}.`);
+    const [lo, hi] = t.p;
+    if (!(v >= lo && v <= hi)) for (const u of t.units) {
+      const w = v * u.mul / u.div;
+      if (u.mul !== u.div && w >= lo && w <= hi) throw new UserError(`${k} = ${raw} looks like ${u.id}. State the unit, ${unitChoices(t)}.`);
+    }
+    if (t.suspect_above && v > t.suspect_above[0]) throw new UserError(`${k} = ${raw} ${t.suspect_above[1]}.`);
+  }
+  if (!(Number.isFinite(out) && out >= t.lo && out <= t.hi))
+    throw new UserError(`${k} = ${raw}${unitIn ? " " + unitIn : ""}${said ? " = " + short(out) + " " + t.unit : ""} is outside ${t.lo}-${t.hi} ${t.unit}.`);
+  return [out, said];
+}
 function cleanInputs(form) {
-  const out = {};
+  const out = {}, conv = [];
   for (const [k, [lo, hi, unit, tip]] of Object.entries(INPUTS)) {
-    const raw = form[k];
-    if (raw === undefined || raw === null || String(raw).trim() === "") { out[k] = null; continue; }
-    const v = Number(String(raw).trim());
-    if (Number.isNaN(v)) throw new UserError(`${k} = '${raw}' is not a number.`);
-    if (!(v >= lo && v <= hi) || !Number.isFinite(v)) throw new UserError(`${k} = ${v} is outside ${lo}-${hi} ${unit}. ${tip}`.trim());
+    if (blank(form[k])) { out[k] = null; continue; }
+    const raw = String(form[k]).trim();
+    if (!NUMBER.test(raw)) throw new UserError(`${k} = '${raw}' is not a number.${raw.includes(",") ? " Use a point for decimals, not a comma." : ""}`);
+    let v = Number(raw), said = null;
+    const given = form[k + "_unit"];
+    if (k in root.NT_UNITS.inputs) {
+      [v, said] = toModelUnit(k, v, raw, given, form[k + "_analyte"]);
+      if (said) conv.push(said);
+    } else {
+      if (!blank(given) && normUnit(given) !== normUnit(unit)) throw new UserError(`${k}: unit '${String(given).trim()}' is not accepted.${unit ? " Use " + unit + "." : ""}`);
+      if (!(v >= lo && v <= hi)) throw new UserError(`${k} = ${raw} is outside ${lo}-${hi} ${unit}. ${tip}`.trim());
+    }
     out[k] = v;
   }
   if (out.prior_ntprobnp !== null && out.prior_ntprobnp_days === null)
     throw new UserError("Please enter how many days ago the previous NT-proBNP was measured.");
+  Object.defineProperty(out, "conversions", {value: conv, enumerable: false});
   return out;
 }
 
